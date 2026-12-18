@@ -1,0 +1,32 @@
+# Labgrid environment configuration.
+#
+# Option 1 - direct serial port:
+#   Replace the NetworkSerialPort resource below with:
+#     RawSerialPort:
+#       port: '/dev/ttyUSB0'
+#       speed: 115200
+#
+# Option 2 - remote place (with labgrid-exporter running on the board
+# host): replace the resource with:
+#     RemotePlace:
+#       name: stm32mp157f-dk2
+#   and bind it with: labgrid-client -p <place> add-remote ...
+#      NetworkSerialPort:
+#        host: 'REPLACE_WITH_EXPORTER_HOST'
+#        port: 0  # REPLACE with the serial port number from labgrid-exporter
+#        speed: 115200
+
+targets:
+  main:
+    resources:
+      RawSerialPort:
+        port: '/dev/ttyACM0'
+        speed: 115200
+    drivers:
+      SerialDriver: {}
+      ShellDriver:
+        prompt: '# '
+        login_prompt: 'login: '
+        username: root
+        password: root
+        login_timeout: 120
