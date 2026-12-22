@@ -45,16 +45,25 @@ def _bundle_compatible(shell, bundle):
 def _ask_human_to_copy_bundle(shell, board, manual):
     """Bundle path for boards without a USB host port."""
     name = "rootfs-st_{}_demo.raucb".format(board.name.replace("-", "_"))
+    stdout, stderr, rc = shell.run("ip addr add 192.168.5.2/24 dev eth0 2>&1")
+    assert rc == 0 or "File exists" in stdout, "ip addr add failed: {}".format(
+        stdout or stderr
+    )
+    shell.run("ip link set eth0 up")
+    stdout, stderr, rc = shell.run("ip -4 addr show dev eth0")
+    assert rc == 0 and "192.168.5.2" in stdout, stdout
     try:
         input(
-            "\n>>> HUMAN: this board has no USB host port. Copy {} to "
-            "/tmp on the board (scp, tftp, ...), then press Enter...".format(name)
+            "\n>>> HUMAN: this board has no USB host port. Send {} to /tmp "
+            "on the board through Ethernet, e.g.:\n"
+            "    scp {} root@192.168.5.2:/tmp/\n"
+            "then press Enter...".format(name, name)
         )
     except (EOFError, OSError):
         if manual:
             pytest.fail("interactive input unavailable: rerun pytest with -s")
         pytest.skip(
-            "no bundle for {}: rerun with -s to be asked to copy {} "
+            "no bundle for {}: rerun with -s to be asked to send {} "
             "to /tmp on the board".format(board.name, name)
         )
     if _file_exists(shell, "/tmp/" + name):
