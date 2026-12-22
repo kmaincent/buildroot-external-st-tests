@@ -8,43 +8,67 @@ import re
 import pytest
 import time
 
-IMX335_PIPELINE_STEPS = [
-    'media-ctl -d platform:48030000.dcmipp -l \'"48020000.csi":1->"dcmipp_input":0[1]\'',
-    "media-ctl -d platform:48030000.dcmipp -l "
-    "\"'dcmipp_input':2->'dcmipp_main_isp':0[1]\"",
-    "media-ctl -d platform:48030000.dcmipp --set-v4l2 "
-    "\"'imx335 1-001a':0[fmt:SRGGB10_1X10/2592x1940]\"",
-    "media-ctl -d platform:48030000.dcmipp --set-v4l2 "
-    "\"'48020000.csi':1[fmt:SRGGB10_1X10/2592x1940]\"",
-    "media-ctl -d platform:48030000.dcmipp --set-v4l2 "
-    "\"'dcmipp_input':2[fmt:SRGGB10_1X10/2592x1940 field:none]\"",
-    "media-ctl -d platform:48030000.dcmipp --set-v4l2 "
-    "\"'dcmipp_main_isp':1[fmt:RGB888_1X24/2592x1940 field:none]\"",
-    "export main_capture_dev=$(media-ctl -d platform:48030000.dcmipp "
-    '-e "dcmipp_main_capture")',
-]
-
 IMX335_MEDIA = "platform:48030000.dcmipp"
 IMX335_CAPTURE_ENTITY = "dcmipp_main_capture"
 
 GC2145_MEDIA = "/dev/media0"
 GC2145_CAPTURE_ENTITY = "dcmipp_dump_capture"
 
-# Where in the pipeline the postproc scaler steps go, so the capture
-# size can match the display mode.
-POSTPROC_STEPS_AT = 6
+
+def _imx335_sensor(shell):
+    """Sensor entity name and its format (bayer code, width, height)
+    from the media topology.
+
+    The sensor name differs between boards: the I2C bus is 1 on the
+    STM32MP257F-EV1 and 0 on the STM32MP215F-DK, and the bayer format
+    is 10-bit on the EV1 and 12-bit on the MP215F-DK. Reading both
+    from the topology keeps the pipeline board independent.
+    """
+    stdout, stderr, rc = shell.run("media-ctl -d {} -p".format(IMX335_MEDIA))
+    assert rc == 0, "media-ctl -p failed: {}".format(stderr)
+    match = re.search(r"- entity \d+: (imx335 \S+) ", stdout)
+    assert match, "imx335 sensor not found in the media topology:\n{}".format(stdout)
+    sensor = match.group(1)
+    index = stdout.index(sensor)
+    match = re.search(
+        r"pad0: SOURCE\s*\[stream:0 fmt:(\S+)/(\d+)x(\d+)", stdout[index:]
+    )
+    assert match, "no format on {} pad0:\n{}".format(sensor, stdout[index:])
+    return sensor, match.group(1), int(match.group(2)), int(match.group(3))
 
 
-def _imx335_pipeline(width, height):
+def _imx335_pipeline(shell, width, height):
     """Media pipeline setup for the IMX335, scaled to width x height."""
-    steps = list(IMX335_PIPELINE_STEPS)
-    steps[POSTPROC_STEPS_AT:POSTPROC_STEPS_AT] = [
-        "media-ctl -d platform:48030000.dcmipp --set-v4l2 "
-        "\"'dcmipp_main_postproc':0[compose:(0,0)/{}x{}]\"".format(width, height),
-        "media-ctl -d platform:48030000.dcmipp --set-v4l2 "
-        "\"'dcmipp_main_postproc':1[fmt:RGB888_1X24/{}x{}]\"".format(width, height),
+    sensor, bayer, sensor_width, sensor_height = _imx335_sensor(shell)
+    return [
+        'media-ctl -d {m} -l \'"48020000.csi":1->"dcmipp_input":0[1]\''.format(
+            m=IMX335_MEDIA
+        ),
+        "media-ctl -d {m} -l \"'dcmipp_input':2->'dcmipp_main_isp':0[1]\"".format(
+            m=IMX335_MEDIA
+        ),
+        "media-ctl -d {m} --set-v4l2 \"'{s}':0[fmt:{b}/{w}x{h}]\"".format(
+            m=IMX335_MEDIA, s=sensor, b=bayer, w=sensor_width, h=sensor_height
+        ),
+        "media-ctl -d {m} --set-v4l2 \"'48020000.csi':1[fmt:{b}/{w}x{h}]\"".format(
+            m=IMX335_MEDIA, b=bayer, w=sensor_width, h=sensor_height
+        ),
+        "media-ctl -d {m} --set-v4l2 \"'dcmipp_input':2[fmt:{b}/{w}x{h} field:none]\"".format(
+            m=IMX335_MEDIA, b=bayer, w=sensor_width, h=sensor_height
+        ),
+        "media-ctl -d {m} --set-v4l2 \"'dcmipp_main_isp':1[fmt:RGB888_1X24/{w}x{h} field:none]\"".format(
+            m=IMX335_MEDIA, w=sensor_width, h=sensor_height
+        ),
+        "media-ctl -d {m} --set-v4l2 \"'dcmipp_main_postproc':0[compose:(0,0)/{w}x{h}]\"".format(
+            m=IMX335_MEDIA, w=width, h=height
+        ),
+        "media-ctl -d {m} --set-v4l2 \"'dcmipp_main_postproc':1[fmt:RGB888_1X24/{w}x{h}]\"".format(
+            m=IMX335_MEDIA, w=width, h=height
+        ),
+        'export main_capture_dev=$(media-ctl -d {m} -e "{e}")'.format(
+            m=IMX335_MEDIA, e=IMX335_CAPTURE_ENTITY
+        ),
     ]
-    return steps
 
 
 def _capture_device(shell, media_dev, entity):
@@ -144,7 +168,7 @@ def test_camera_frame_imx335(shell, board):
     board.require("camera-imx335")
     dev = _capture_device(shell, IMX335_MEDIA, IMX335_CAPTURE_ENTITY)
     _, width, height = _display_mode(shell)
-    _run_pipeline(shell, _imx335_pipeline(width, height))
+    _run_pipeline(shell, _imx335_pipeline(shell, width, height))
     _capture_frames(shell, dev, width, height, "RGB24")
 
 
@@ -162,7 +186,7 @@ def test_camera_live_imx335(shell, board, human):
     board.require("camera-imx335")
     dev = _capture_device(shell, IMX335_MEDIA, IMX335_CAPTURE_ENTITY)
     connector_id, width, height = _display_mode(shell)
-    _run_pipeline(shell, _imx335_pipeline(width, height))
+    _run_pipeline(shell, _imx335_pipeline(shell, width, height))
     _live_display(shell, human, connector_id, width, height, dev, "RGB")
 
 
