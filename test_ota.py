@@ -173,7 +173,7 @@ def test_rauc_info_bundle(shell, board):
 
 @pytest.mark.manual
 def test_rauc_install(shell, board, human):
-    """Install the bundle, reboot and check the switched boot slot."""
+    """Install the bundle, reboot twice and check the switched boot slot."""
     board.require("ota")
     rauc_bundle = _rauc_bundle(shell, board, manual=True)
     ok = human(
@@ -211,7 +211,7 @@ def test_rauc_install(shell, board, human):
     shell.run("reboot", timeout=10)
     # Give the board time to get through early boot; await_prompt()
     # then recovers the shell (it waits up to 8 minutes).
-    time.sleep(15)
+    time.sleep(12)
     shell.await_prompt()
 
     stdout, stderr, rc = shell.run("rauc status 2>&1")
@@ -221,4 +221,20 @@ def test_rauc_install(shell, board, human):
     print("\n>>> AFTER UPDATE: 'Booted from: {}'".format(booted_after.group(1)))
     assert booted_after.group(1) != booted_before.group(1), (
         "boot slot did not switch: {} still booted".format(booted_after.group(1))
+    )
+
+    shell.run("reboot", timeout=10)
+    time.sleep(12)
+    shell.await_prompt()
+
+    stdout, stderr, rc = shell.run("rauc status 2>&1")
+    assert rc == 0, "rauc status failed after second reboot: {}".format(
+        stdout or stderr
+    )
+    booted_second = re.search(r"Booted from: (\S+)", stdout)
+    assert booted_second, stdout
+    print("\n>>> AFTER SECOND REBOOT: 'Booted from: {}'".format(booted_second.group(1)))
+    assert booted_second.group(1) == booted_after.group(1), (
+        "the board did not boot again from {} after the second reboot: "
+        "it fell back to {}".format(booted_after.group(1), booted_second.group(1))
     )
